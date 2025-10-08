@@ -3,7 +3,7 @@ import { GROQ_API_KEY } from "@env";
 import Groq from "groq-sdk";
 
 const groq = new Groq({
-  apiKey: GROQ_API_KEY, // Replace with your actual key
+  apiKey: "groq api key", // Replace with your actual key
   dangerouslyAllowBrowser: true,
 });
 

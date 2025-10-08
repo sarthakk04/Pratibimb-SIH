@@ -9,8 +9,10 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Dimensions,
+  Modal,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import { performOCR } from "../api/ocrService";
 import { identifyScript, transliterateToHindi } from "../api/groq";
 import TextResultsList from "../components/TextResultsList";
@@ -29,6 +31,12 @@ export default function MainScreen() {
   const [identifiedScript, setIdentifiedScript] = useState("");
   const [transliterated, setTransliterated] = useState("");
   const { addEntry } = useContext(HistoryContext);
+
+  // Camera states
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [facing, setFacing] = useState("back");
+  const [permission, requestPermission] = useCameraPermissions();
+  const cameraRef = React.useRef(null);
 
   const pickImage = async () => {
     try {
@@ -77,49 +85,47 @@ export default function MainScreen() {
     }
   };
 
-  const takePhoto = async () => {
-    try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== "granted") {
+  const openCamera = async () => {
+    if (!permission?.granted) {
+      await requestPermission();
+    }
+    setIsCameraOpen(true);
+  };
+
+  const takePicture = async () => {
+    if (cameraRef.current) {
+      try {
+        const photo = await cameraRef.current.takePictureAsync({
+          quality: 0.9,
+          base64: true,
+          exif: false,
+        });
+
+        setIsCameraOpen(false);
+        setImageUri(photo.uri);
+        setLoading(true);
+
+        const rlines = await performOCR(photo.uri);
+        setLines(rlines);
+        setSelectedIndex(null);
+        setIdentifiedScript("");
+        setTransliterated("");
+
+        if (rlines.length === 0) {
+          Alert.alert(
+            "No Text Found",
+            "Ensure the text is clear, well-lit, and properly focused in the frame."
+          );
+        }
+      } catch (e) {
+        console.error(e);
         Alert.alert(
-          "Camera Permission Required",
-          "Please allow camera access to capture images."
+          "Capture Error",
+          e.message || "Failed to capture and process image"
         );
-        return;
+      } finally {
+        setLoading(false);
       }
-
-      const res = await ImagePicker.launchCameraAsync({
-        quality: 0.9,
-        allowsEditing: true,
-        aspect: [4, 3],
-      });
-
-      if (res.canceled) return;
-
-      const asset = res.assets[0];
-      setImageUri(asset.uri);
-      setLoading(true);
-
-      const rlines = await performOCR(asset.uri);
-      setLines(rlines);
-      setSelectedIndex(null);
-      setIdentifiedScript("");
-      setTransliterated("");
-
-      if (rlines.length === 0) {
-        Alert.alert(
-          "No Text Found",
-          "Ensure the text is clear, well-lit, and properly focused in the frame."
-        );
-      }
-    } catch (e) {
-      console.error(e);
-      Alert.alert(
-        "Capture Error",
-        e.message || "Failed to capture and process image"
-      );
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -174,12 +180,104 @@ export default function MainScreen() {
     }
   };
 
+  // Custom Camera Component
+  const CameraScreen = () => (
+    <Modal
+      visible={isCameraOpen}
+      animationType="slide"
+      statusBarTranslucent={true}
+    >
+      <View style={styles.cameraContainer}>
+        <CameraView ref={cameraRef} style={styles.camera} facing={facing} />
+
+        {/* Camera Overlay */}
+        <View style={styles.cameraOverlay}>
+          {/* Top Gradient Header */}
+          <LinearGradient
+            colors={["rgba(0,0,0,0.8)", "transparent"]}
+            style={styles.topGradient}
+          />
+
+          {/* Header */}
+          <View style={styles.cameraHeader}>
+            <TouchableOpacity
+              style={styles.closeButton}
+              onPress={() => setIsCameraOpen(false)}
+            >
+              <Ionicons name="close" size={28} color="white" />
+            </TouchableOpacity>
+
+            <View style={styles.headerCenter}>
+              <Text style={styles.cameraTitle}>SCAN SIGNBOARD</Text>
+              <Text style={styles.cameraSubtitle}>
+                Point at road signs for translation
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              style={styles.flipButton}
+              onPress={() =>
+                setFacing((current) => (current === "back" ? "front" : "back"))
+              }
+            >
+              <Ionicons name="camera-reverse" size={24} color="white" />
+            </TouchableOpacity>
+          </View>
+
+          {/* Viewfinder for Signboards */}
+          <View style={styles.viewfinderContainer}>
+            <View style={styles.viewfinder}>
+              {/* Corner markers */}
+              <View style={[styles.corner, styles.cornerTopLeft]} />
+              <View style={[styles.corner, styles.cornerTopRight]} />
+              <View style={[styles.corner, styles.cornerBottomLeft]} />
+              <View style={[styles.corner, styles.cornerBottomRight]} />
+
+              {/* Center guide lines */}
+              <View style={styles.centerHorizontal} />
+              <View style={styles.centerVertical} />
+            </View>
+
+            <Text style={styles.viewfinderText}>
+              Align signboard within frame
+            </Text>
+            <Text style={styles.viewfinderHint}>
+              Hold steady for best results
+            </Text>
+          </View>
+
+          {/* Bottom Controls */}
+          <LinearGradient
+            colors={["transparent", "rgba(0,0,0,0.7)"]}
+            style={styles.bottomGradient}
+          >
+            <View style={styles.captureSection}>
+              <View style={styles.captureButtonOuter}>
+                <TouchableOpacity
+                  style={styles.captureButton}
+                  onPress={takePicture}
+                >
+                  <View style={styles.captureButtonInner} />
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.captureText}>Tap to capture</Text>
+            </View>
+          </LinearGradient>
+        </View>
+      </View>
+    </Modal>
+  );
+
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.contentContainer}
       showsVerticalScrollIndicator={false}
     >
+      {/* Custom Camera Modal */}
+      <CameraScreen />
+
       {/* Header Section */}
       <LinearGradient
         colors={["#667eea", "#764ba2"]}
@@ -200,7 +298,7 @@ export default function MainScreen() {
         </Text>
 
         <View style={styles.buttonContainer}>
-          <TouchableOpacity style={styles.primaryButton} onPress={takePhoto}>
+          <TouchableOpacity style={styles.primaryButton} onPress={openCamera}>
             <LinearGradient
               colors={["#4facfe", "#00f2fe"]}
               style={styles.buttonGradient}
@@ -333,7 +431,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#f8fafc",
   },
   contentContainer: {
-    paddingBottom: 40,
+    flexGrow: 1,
+    paddingBottom: 100,
   },
   header: {
     paddingTop: 60,
@@ -561,5 +660,188 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     lineHeight: 28,
     textAlign: "left",
+  },
+
+  // NEW CAMERA STYLES - COOL DESIGN FOR SIGNBOARDS
+  cameraContainer: {
+    flex: 1,
+    backgroundColor: "black",
+  },
+  camera: {
+    flex: 1,
+  },
+  cameraOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "transparent",
+  },
+  topGradient: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 150,
+  },
+  bottomGradient: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 200,
+    justifyContent: "flex-end",
+  },
+  cameraHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    paddingTop: 60,
+    paddingHorizontal: 20,
+  },
+  closeButton: {
+    width: 44,
+    height: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.6)",
+    borderRadius: 22,
+  },
+  headerCenter: {
+    alignItems: "center",
+    flex: 1,
+    marginHorizontal: 20,
+  },
+  cameraTitle: {
+    color: "white",
+    fontSize: 18,
+    fontWeight: "800",
+    letterSpacing: 1,
+    textAlign: "center",
+  },
+  cameraSubtitle: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 14,
+    fontWeight: "500",
+    marginTop: 4,
+    textAlign: "center",
+  },
+  flipButton: {
+    width: 44,
+    height: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.6)",
+    borderRadius: 22,
+  },
+  viewfinderContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 40,
+  },
+  viewfinder: {
+    width: screenWidth - 80,
+    height: (screenWidth - 80) * 0.6, // Wider aspect ratio for signboards
+    borderWidth: 2,
+    borderColor: "rgba(255,255,255,0.4)",
+    backgroundColor: "transparent",
+    position: "relative",
+    borderRadius: 12,
+  },
+  corner: {
+    position: "absolute",
+    width: 25,
+    height: 25,
+    borderColor: "#00f2fe",
+  },
+  cornerTopLeft: {
+    top: -2,
+    left: -2,
+    borderTopWidth: 4,
+    borderLeftWidth: 4,
+    borderTopLeftRadius: 12,
+  },
+  cornerTopRight: {
+    top: -2,
+    right: -2,
+    borderTopWidth: 4,
+    borderRightWidth: 4,
+    borderTopRightRadius: 12,
+  },
+  cornerBottomLeft: {
+    bottom: -2,
+    left: -2,
+    borderBottomWidth: 4,
+    borderLeftWidth: 4,
+    borderBottomLeftRadius: 12,
+  },
+  cornerBottomRight: {
+    bottom: -2,
+    right: -2,
+    borderBottomWidth: 4,
+    borderRightWidth: 4,
+    borderBottomRightRadius: 12,
+  },
+  centerHorizontal: {
+    position: "absolute",
+    top: "50%",
+    left: 0,
+    right: 0,
+    height: 1,
+    backgroundColor: "rgba(255,255,255,0.3)",
+  },
+  centerVertical: {
+    position: "absolute",
+    left: "50%",
+    top: 0,
+    bottom: 0,
+    width: 1,
+    backgroundColor: "rgba(255,255,255,0.3)",
+  },
+  viewfinderText: {
+    color: "white",
+    fontSize: 16,
+    fontWeight: "600",
+    marginTop: 25,
+    textAlign: "center",
+  },
+  viewfinderHint: {
+    color: "rgba(255,255,255,0.7)",
+    fontSize: 14,
+    marginTop: 8,
+    textAlign: "center",
+  },
+  captureSection: {
+    alignItems: "center",
+    paddingBottom: 40,
+  },
+  captureButtonOuter: {
+    padding: 4,
+    borderRadius: 40,
+    backgroundColor: "rgba(255,255,255,0.2)",
+  },
+  captureButton: {
+    width: 70,
+    height: 70,
+    borderRadius: 35,
+    backgroundColor: "white",
+    justifyContent: "center",
+    alignItems: "center",
+    elevation: 8,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+  },
+  captureButtonInner: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: "#00f2fe",
+  },
+  captureText: {
+    color: "white",
+    fontSize: 16,
+    fontWeight: "600",
+    marginTop: 12,
+    textAlign: "center",
   },
 });
